@@ -1,0 +1,2 @@
+# Embedded Cassandra migrations are checksum-verified against deployed rows.
+*.cql text eol=lf

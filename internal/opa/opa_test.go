@@ -14,25 +14,13 @@ import (
 
 type mockResponse struct {
 	Result struct {
-		AcceptCredentials bool `json:"accept_credentials"`
+		Allow bool `json:"allow"`
 	} `json:"result"`
 }
 
 type mockBody struct {
-	Input struct {
-		TenantId         string        `json:"tenant_id"`
-		CredentialIssuer string        `json:"credential_issuer"`
-		Credentials      []interface{} `json:"credentials"`
-		Grants           struct {
-			AuthorizationCode struct {
-				IssuerState string `json:"issuer_state"`
-			} `json:"authorization_code"`
-			PreAuthorizedCode struct {
-				Code        string `json:"pre-authorized_code"`
-				PinRequired bool   `json:"user_pin_required"`
-			} `json:"urn:ietf:params:oauth:grant-type:pre-authorized_code"`
-		} `json:"grants"`
-	} `json:"input"`
+	TenantID string                               `json:"tenantId"`
+	Payload  credential.CredentialOfferParameters `json:"payload"`
 }
 
 func startMockServer(t *testing.T) *httptest.Server {
@@ -61,7 +49,7 @@ func mockOPABehavior(w http.ResponseWriter, req *http.Request) error {
 	}
 
 	var response mockResponse
-	response.Result.AcceptCredentials = reqBody.Input.TenantId == "foo"
+	response.Result.Allow = reqBody.TenantID == "foo" && reqBody.Payload.CredentialIssuer == "hydra"
 
 	data, err := json.Marshal(response)
 	if err != nil {
@@ -89,8 +77,10 @@ func TestAcceptCredentials(t *testing.T) {
 	mockOffer.Grants.AuthorizationCode.IssuerState = "eyJhbGciOiJSU0EtFYUaBy"
 	mockOffer.Grants.PreAuthorizedCode.PreAuthorizedCode = "AOIPO235"
 
-	acceptCredentials, _ := GetPolicyResult(config.CurrentCredentialRetrievalConfig.OfferingPolicy, "foo", mockOffer)
-	require.Equal(t, acceptCredentials, true)
-	acceptCredentials, _ = GetPolicyResult(config.CurrentCredentialRetrievalConfig.OfferingPolicy, "bar", mockOffer)
-	require.Equal(t, acceptCredentials, false)
+	acceptCredentials, err := GetPolicyResult(config.CurrentCredentialRetrievalConfig.OfferingPolicy, "foo", mockOffer)
+	require.NoError(t, err)
+	require.True(t, acceptCredentials)
+	acceptCredentials, err = GetPolicyResult(config.CurrentCredentialRetrievalConfig.OfferingPolicy, "bar", mockOffer)
+	require.NoError(t, err)
+	require.False(t, acceptCredentials)
 }
