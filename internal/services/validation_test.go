@@ -192,6 +192,7 @@ func TestVerifyCredentialWithSignerFormats(t *testing.T) {
 		body   string
 	}{
 		{name: "sd-jwt", format: "dc+sd-jwt", body: "header.payload.signature~disclosure~"},
+		{name: "jwt-vc", format: "jwt_vc_json", body: "header.payload.signature"},
 		{name: "ldp-vc", format: "ldp_vc", body: `{"@context":["https://www.w3.org/2018/credentials/v1"],"type":["VerifiableCredential"],"proof":{"type":"JsonWebSignature2020"}}`},
 	}
 	for _, tt := range tests {
@@ -231,8 +232,8 @@ func TestVerifyCredentialWithSignerFormats(t *testing.T) {
 				if tt.format == "dc+sd-jwt" && !hasFrame {
 					t.Error("SD-JWT missing disclosureFrame")
 				}
-				if tt.format == "ldp_vc" && hasFrame {
-					t.Error("LDP must not include disclosureFrame")
+				if tt.format != "dc+sd-jwt" && hasFrame {
+					t.Error("Only SD-JWT may include disclosureFrame")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"valid":true}`))

@@ -8,30 +8,8 @@ import (
 
 	mockpkg "github.com/eclipse-xfsc/oid4-vci-credential-retrieval-service/internal/mocks"
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/credential"
-	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/stretchr/testify/require"
 )
-
-const testKey = `{
-    "kty": "EC",
-    "d": "EZZyzkFSE8bkfC0RtEHyQbhRCqWMuE3xGGkHf8oaOMc",
-    "crv": "P-256",
-    "x": "SbSvVMXbCn6geaL7QusrmBMgSonD-orUd5CTtkKKPfA",
-    "y": "u3aswKUlUbxfcQqKIFIdjivfRnIDkw67I8uCFR686c0"
-}`
-
-func generateKey() (jwk.Key, jwk.Key) {
-	privateKey, err := jwk.ParseKey([]byte(testKey))
-	if err != nil {
-		log.Info("Failed to parse JWK: ", err)
-	}
-
-	publicKey, err := jwk.PublicKeyOf(privateKey)
-	if err != nil {
-		log.Info("Failed to get public Key: ", err)
-	}
-	return privateKey, publicKey
-}
 
 func TestEncryption(t *testing.T) {
 	/*prvKey, pubKey := generateKey()

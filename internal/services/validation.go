@@ -19,8 +19,6 @@ import (
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/credential"
 )
 
-const maxRemoteDocumentSize = 2 << 20 // 2 MiB
-
 // ValidateCredentialIssuerURI validates the issuer URL before any network access is performed.
 // This is deliberately separate from ValidateOffering so callers can prevent SSRF during
 // issuer metadata discovery itself.
@@ -152,11 +150,6 @@ type CredentialVerificationContext struct {
 	DisclosureFrame []string
 }
 
-type credentialVerificationRequest struct {
-	Credential      string   `json:"credential"`
-	DisclosureFrame []string `json:"disclosureFrame,omitempty"`
-}
-
 // verifyIssuedCredentialProof is a test seam around the Crypto Provider Signer verification API.
 // Production delegates cryptographic VC proof verification for both LDP VC and SD-JWT VC to
 // POST /v1/credential/verify so this service does not maintain a second cryptographic stack.
@@ -194,14 +187,14 @@ func validateIssuedCredential(ctx context.Context, raw json.RawMessage, expected
 		if strings.TrimSpace(compact) == "" {
 			return errors.New("issued credential is empty")
 		}
-		slog.Info("Issued Credential", compact)
+		slog.Info("Validating issued credential", "format", "compact")
 		return validateJWTIssuedCredential(ctx, compact, expectedCredentialIssuer, verifyContext)
 	}
 	var vc map[string]any
 	if err := json.Unmarshal(raw, &vc); err != nil || vc == nil {
 		return errors.New("issued credential must be a compact JWT/SD-JWT string or an LDP VC JSON object")
 	}
-	slog.Info("Issued Credential", vc)
+	slog.Info("Validating issued credential", "format", "json")
 	return validateLDPIssuedCredential(ctx, vc, expectedCredentialIssuer, verifyContext)
 }
 
@@ -216,7 +209,11 @@ func validateJWTIssuedCredential(ctx context.Context, compact, expectedCredentia
 		return errors.New("issued JWT/SD-JWT credential has no issuer")
 	}
 
-	if err := verifyIssuedCredentialProof(ctx, []byte(compact), "dc+sd-jwt", verifyContext); err != nil {
+	format := "jwt_vc_json"
+	if strings.Contains(compact, "~") {
+		format = "dc+sd-jwt"
+	}
+	if err := verifyIssuedCredentialProof(ctx, []byte(compact), format, verifyContext); err != nil {
 		return fmt.Errorf("verify issued JWT/SD-JWT credential proof: %w", err)
 	}
 
@@ -263,7 +260,7 @@ func verifyCredentialWithSigner(ctx context.Context, rawCredential []byte, forma
 	if baseURL == "" {
 		return errors.New("signer URL is not configured")
 	}
-	if format != "dc+sd-jwt" && format != "ldp_vc" {
+	if format != "dc+sd-jwt" && format != "ldp_vc" && format != "jwt_vc_json" {
 		return fmt.Errorf("unsupported credential verification format %q", format)
 	}
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1/credential/verify"
@@ -283,6 +280,10 @@ func verifyCredentialWithSigner(ctx context.Context, rawCredential []byte, forma
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("x-format", format)
+	req.Header.Set("x-namespace", verifyContext.Namespace)
+	req.Header.Set("x-group", verifyContext.Group)
+	req.Header.Set("x-tenantid", verifyContext.TenantID)
+	req.Header.Set("x-groupid", verifyContext.GroupID)
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -525,13 +526,13 @@ func credentialIssuerBound(claims map[string]any, credentialIssuer, expected str
 			return true
 		}
 	}
-	// For did:web, bind the DID host to the credential issuer host.
+	// For did:web, the escaped authority includes an explicitly advertised port.
 	if strings.HasPrefix(credentialIssuer, "did:web:") {
 		u, err := url.Parse(expected)
 		if err == nil {
 			parts := strings.Split(strings.TrimPrefix(credentialIssuer, "did:web:"), ":")
-			h, _ := url.PathUnescape(parts[0])
-			if !strings.EqualFold(h, u.Hostname()) {
+			h, decodeErr := url.PathUnescape(parts[0])
+			if decodeErr != nil || !strings.EqualFold(h, u.Host) {
 				return false
 			}
 			expectedPath := strings.Trim(u.Path, "/")
