@@ -72,18 +72,19 @@ var newStorageMessagePublisher = func() (storageMessagePublisher, error) {
 
 // StoreCredential stores the OID4VCI 1.0 credentials array. Each credential is
 // emitted as an individual storage message so batch issuance does not lose items.
-func StoreCredential(tenantId, requestId, groupId, region, country string, response credential.CredentialResponse, pub jwk.Key, ctx context.Context) error {
+func StoreCredential(tenantId, requestId, groupId, region, country string, response credential.CredentialResponse, pub jwk.Key, ctx context.Context, bindings ...*messaging.HolderBinding) error {
 	log = ctxPkg.GetLogger(ctx)
 	if len(response.Credentials) == 0 {
 		return errors.New("credential response contains no immediately issued credentials")
 	}
 
-	publisher, err := newStorageMessagePublisher()
-	if err != nil {
-		return err
+	if len(bindings) != 0 && len(bindings) != len(response.Credentials) {
+		return errors.New("holder binding count mismatch")
 	}
+	var err error
+	messages := make([]messaging.StorageServiceStoreMessage, 0, len(response.Credentials))
 
-	for _, item := range response.Credentials {
+	for i, item := range response.Credentials {
 		payload := []byte(item.Credential)
 		contentType := "application/json"
 		var compact string
@@ -110,6 +111,16 @@ func StoreCredential(tenantId, requestId, groupId, region, country string, respo
 			Region:      region,
 			Country:     country,
 		}
+		if len(bindings) != 0 {
+			storemessage.HolderBinding = bindings[i]
+		}
+		messages = append(messages, storemessage)
+	}
+	publisher, err := newStorageMessagePublisher()
+	if err != nil {
+		return err
+	}
+	for _, storemessage := range messages {
 		if err := publisher.Publish(ctx, storemessage); err != nil {
 			return err
 		}

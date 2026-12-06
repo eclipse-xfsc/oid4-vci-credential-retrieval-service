@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	messaging "github.com/eclipse-xfsc/nats-message-library"
 	"strings"
 	"testing"
 	"time"
@@ -76,9 +77,9 @@ func credentialResponseFromJSON(t *testing.T, raw string) credential.CredentialR
 func TestClearOfferingRejectDeletesOfferingWithoutFetchingCredential(t *testing.T) {
 	_, executed := setupClearanceDB(t, "request-1")
 	oldFetch := fetchCredentialDataForAcceptance
-	fetchCredentialDataForAcceptance = func(context.Context, string, string, types.OfferingRow, types.Acceptance) (*credential.CredentialResponse, error) {
+	fetchCredentialDataForAcceptance = func(context.Context, string, string, types.OfferingRow, types.Acceptance) (*credential.CredentialResponse, []*messaging.HolderBinding, error) {
 		t.Fatal("credential must not be fetched when the holder rejects the offering")
-		return nil, nil
+		return nil, nil, nil
 	}
 	t.Cleanup(func() { fetchCredentialDataForAcceptance = oldFetch })
 
@@ -95,15 +96,15 @@ func TestClearOfferingAcceptStoresCredentialAndMarksOfferingAccepted(t *testing.
 
 	oldFetch := fetchCredentialDataForAcceptance
 	oldStore := storeAcceptedCredential
-	fetchCredentialDataForAcceptance = func(ctx context.Context, tenantID, groupID string, row types.OfferingRow, acceptance types.Acceptance) (*credential.CredentialResponse, error) {
+	fetchCredentialDataForAcceptance = func(ctx context.Context, tenantID, groupID string, row types.OfferingRow, acceptance types.Acceptance) (*credential.CredentialResponse, []*messaging.HolderBinding, error) {
 		require.Equal(t, "tenant_a", tenantID)
 		require.Equal(t, "group-123", groupID)
 		require.Equal(t, "request-2", row.RequestId)
 		require.True(t, acceptance.Accept)
-		return &expected, nil
+		return &expected, nil, nil
 	}
 	stored := false
-	storeAcceptedCredential = func(tenantID, requestID, groupID, region, country string, response credential.CredentialResponse, pub jwk.Key, ctx context.Context) error {
+	storeAcceptedCredential = func(tenantID, requestID, groupID, region, country string, response credential.CredentialResponse, pub jwk.Key, ctx context.Context, bindings ...*messaging.HolderBinding) error {
 		stored = true
 		require.Equal(t, "tenant_a", tenantID)
 		require.Equal(t, "request-2", requestID)
@@ -130,10 +131,10 @@ func TestClearOfferingAcceptDoesNotMarkAcceptedWhenStorageFails(t *testing.T) {
 	expected := credentialResponseFromJSON(t, `{"credentials":[{"credential":"header.payload.signature"}]}`)
 	oldFetch := fetchCredentialDataForAcceptance
 	oldStore := storeAcceptedCredential
-	fetchCredentialDataForAcceptance = func(context.Context, string, string, types.OfferingRow, types.Acceptance) (*credential.CredentialResponse, error) {
-		return &expected, nil
+	fetchCredentialDataForAcceptance = func(context.Context, string, string, types.OfferingRow, types.Acceptance) (*credential.CredentialResponse, []*messaging.HolderBinding, error) {
+		return &expected, nil, nil
 	}
-	storeAcceptedCredential = func(string, string, string, string, string, credential.CredentialResponse, jwk.Key, context.Context) error {
+	storeAcceptedCredential = func(string, string, string, string, string, credential.CredentialResponse, jwk.Key, context.Context, ...*messaging.HolderBinding) error {
 		return errors.New("nats unavailable")
 	}
 	t.Cleanup(func() {

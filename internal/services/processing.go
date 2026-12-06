@@ -251,22 +251,22 @@ func notifyRetrieval(notify retrieval.RetrievalNotification) error {
 	return err
 }
 
-func fetchCredentialData(ctx context.Context, tenantId, groupId string, row types.OfferingRow, acceptance types.Acceptance) (*credential.CredentialResponse, error) {
+func fetchCredentialData(ctx context.Context, tenantId, groupId string, row types.OfferingRow, acceptance types.Acceptance) (*credential.CredentialResponse, []*retrieval.HolderBinding, error) {
 	logger := cmn.GetEnvironment().GetLogger()
 	metadata, err := getIssuerMetadata(&row.Offering, logger)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during get issuermetadata"), err)
+		return nil, nil, errors.Join(errors.New("error during get issuermetadata"), err)
 	}
 	if len(row.Offering.CredentialConfigurationIDs) == 0 {
-		return nil, errors.New("offering has no credential_configuration_ids")
+		return nil, nil, errors.New("offering has no credential_configuration_ids")
 	}
 	if row.Offering.Grants == nil || row.Offering.Grants.AuthorizationCode != nil || row.Offering.Grants.PreAuthorizedCode == nil {
-		return nil, errors.New("unsupported grant type")
+		return nil, nil, errors.New("unsupported grant type")
 	}
 
 	configAS, err := metadata.FindFittingAuthorizationServer(oauth.PreAuthorizedCodeGrant)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during finding authorization server"), err)
+		return nil, nil, errors.Join(errors.New("error during finding authorization server"), err)
 	}
 	tokenOptions := oauth.TokenRequestOptions{
 		PreAuthorizedCode: row.Offering.Grants.PreAuthorizedCode.PreAuthorizedCode,
@@ -274,12 +274,12 @@ func fetchCredentialData(ctx context.Context, tenantId, groupId string, row type
 	}
 	tok, err := configAS.GetToken(oauth.PreAuthorizedCodeGrant, tokenOptions)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during token get"), err)
+		return nil, nil, errors.Join(errors.New("error during token get"), err)
 	}
 
 	credentialIssuer := metadata.CredentialIssuer
 	if credentialIssuer == "" {
-		return nil, errors.New("issuer metadata contains no credential_issuer")
+		return nil, nil, errors.New("issuer metadata contains no credential_issuer")
 	}
 
 	// OID4VCI 1.0 moved c_nonce out of the Token Response. If the issuer
@@ -287,14 +287,14 @@ func fetchCredentialData(ctx context.Context, tenantId, groupId string, row type
 	// the key proof. Without a nonce endpoint the nonce claim is omitted.
 	nonce, err := fetchCredentialNonce(ctx, metadata, credentialIssuer)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during nonce retrieval"), err)
+		return nil, nil, errors.Join(errors.New("error during nonce retrieval"), err)
 	}
 	binding, err := CreateHolderBinding(tenantId, groupId, nonce, credentialIssuer, acceptance)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during holder binding"), err)
+		return nil, nil, errors.Join(errors.New("error during holder binding"), err)
 	}
 	if err := ValidateHolderBinding(binding, nonce, credentialIssuer); err != nil {
-		return nil, errors.Join(errors.New("signer returned invalid holder proof"), err)
+		return nil, nil, errors.Join(errors.New("signer returned invalid holder proof"), err)
 	}
 
 	req := credential.CredentialRequest{
@@ -317,16 +317,20 @@ func fetchCredentialData(ctx context.Context, tenantId, groupId string, row type
 	}
 	if req.CredentialIdentifier == "" {
 		if _, ok := metadata.CredentialConfigurationsSupported[req.CredentialConfigurationID]; !ok {
-			return nil, fmt.Errorf("credential configuration %q is not supported by issuer metadata", req.CredentialConfigurationID)
+			return nil, nil, fmt.Errorf("credential configuration %q is not supported by issuer metadata", req.CredentialConfigurationID)
 		}
 	}
 
 	cred, err := metadata.CredentialRequest(req, *tok)
 	if err != nil {
-		return nil, errors.Join(errors.New("error during getting credential"), err)
+		return nil, nil, errors.Join(errors.New("error during getting credential"), err)
 	}
 	if err := ValidateCredentialResponse(ctx, cred, credentialIssuer, CredentialVerificationContext{DisclosureFrame: []string{}}); err != nil {
-		return nil, errors.Join(errors.New("wallet validation rejected issued credential"), err)
+		return nil, nil, errors.Join(errors.New("wallet validation rejected issued credential"), err)
 	}
-	return cred, nil
+	bindings, err := deriveHolderBindings(cred, binding, acceptance)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cred, bindings, nil
 }
