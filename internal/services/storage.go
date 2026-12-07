@@ -307,7 +307,7 @@ func ClearOffering(
 		"requestId", requestId,
 	)
 
-	response, err := fetchCredentialDataForAcceptance(
+	response, bindings, err := fetchCredentialDataForAcceptance(
 		ctx,
 		tenantId,
 		groupId,
@@ -356,6 +356,7 @@ func ClearOffering(
 		*response,
 		nil,
 		ctx,
+		bindings...,
 	)
 	if err != nil {
 		slog.Error(
